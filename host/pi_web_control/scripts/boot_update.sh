@@ -28,12 +28,12 @@ write_status() {
     "$state" "$(printf '%s' "$detail" | tr '"' "'")" "$(date -Iseconds)" > "$STATUS_FILE"
 }
 
-connection_exists() {
-  nmcli -t -f NAME connection show | grep -Fxq "$1"
+has_internet() {
+  curl --connect-timeout 2 --max-time 3 -fsSI https://github.com >/dev/null 2>&1
 }
 
-has_internet() {
-  ping -c 1 -W 2 github.com >/dev/null 2>&1
+connection_exists() {
+  nmcli -g connection.id connection show "$1" >/dev/null 2>&1
 }
 
 current_commit() {
@@ -89,22 +89,20 @@ initialize_last_good() {
 }
 
 try_home_wifi() {
-  if ! command -v nmcli >/dev/null 2>&1; then
-    log "nmcli is not installed; skipping Wi-Fi switching"
-    return 1
-  fi
-
   if has_internet; then
     log "internet is already available; keeping the active connection"
     return 0
   fi
 
-  if connection_exists "$HOME_WIFI"; then
-    log "connecting to home Wi-Fi profile '$HOME_WIFI'"
-    nmcli connection up "$HOME_WIFI" >/dev/null 2>&1 || true
-  else
-    log "home Wi-Fi connection '$HOME_WIFI' is not configured; waiting for the active network"
+  # Older installed units have no privileged network pre-start step. Keep
+  # their previous behavior until the new systemd files are installed.
+  if [ "${ROBOT_NETWORK_PREPARED:-0}" != "1" ] && command -v nmcli >/dev/null 2>&1; then
+    if connection_exists "$HOME_WIFI"; then
+      log "legacy service: trying home Wi-Fi '$HOME_WIFI'"
+      nmcli --wait 12 connection up "$HOME_WIFI" || true
+    fi
   fi
+  log "waiting for an internet connection"
 
   local start
   start=$(date +%s)
@@ -150,7 +148,7 @@ update_repo() {
   local old_commit new_commit
   old_commit=$(current_commit)
   log "fetching $REMOTE/$BRANCH"
-  git -C "$REPO_DIR" fetch --depth 1 "$REMOTE" "$BRANCH" || {
+  timeout 20 git -C "$REPO_DIR" fetch --depth 1 "$REMOTE" "$BRANCH" || {
     write_status "fetch-failed" "Git fetch failed; kept installed code"
     return 0
   }
@@ -163,17 +161,21 @@ update_repo() {
 
   if [ "$ROLLBACK_ENABLED" = "1" ] && [ -n "$old_commit" ]; then
     printf '%s\n' "$old_commit" > "$LAST_GOOD_FILE"
+    # Record the candidate before dependency installation: systemd may time
+    # out the updater, and health confirmation must still recover that release.
+    printf '%s\n' "$new_commit" > "$PENDING_FILE"
   fi
 
   log "updating from ${old_commit:0:8} to ${new_commit:0:8}"
   git -C "$REPO_DIR" reset --hard "$new_commit" || {
+    rm -f "$PENDING_FILE"
     write_status "update-failed" "git reset failed"
     return 0
   }
 
   if [ -x "$VENV_PYTHON" ] && [ -f "$APP_DIR/requirements.txt" ]; then
     log "updating Python dependencies"
-    "$VENV_PYTHON" -m pip install -r "$APP_DIR/requirements.txt" || true
+    timeout 25 "$VENV_PYTHON" -m pip install --retries 0 --timeout 5 -r "$APP_DIR/requirements.txt" || true
   fi
 
   if ! smoke_test_app; then
@@ -187,21 +189,19 @@ update_repo() {
   fi
 
   if [ "$ROLLBACK_ENABLED" = "1" ]; then
-    printf '%s\n' "$new_commit" > "$PENDING_FILE"
     write_status "pending-health" "${new_commit:0:8}"
   else
     write_status "updated" "${new_commit:0:8}; rollback disabled until reliability service is installed"
   fi
 }
 
-start_hotspot() {
-  if ! command -v nmcli >/dev/null 2>&1; then
-    return 0
-  fi
-
+start_legacy_hotspot() {
+  [ "${ROBOT_NETWORK_PREPARED:-0}" != "1" ] || return 0
+  command -v nmcli >/dev/null 2>&1 || return 0
   if connection_exists "$HOTSPOT"; then
-    log "starting robot hotspot profile '$HOTSPOT'"
-    nmcli connection up "$HOTSPOT" >/dev/null 2>&1 || true
+    log "legacy service: starting hotspot '$HOTSPOT'"
+    nmcli --wait 15 connection up "$HOTSPOT" || \
+      log "hotspot activation failed; install the new robot-hotspot.service for privileged startup"
   else
     log "hotspot profile '$HOTSPOT' is not configured"
   fi
@@ -209,7 +209,11 @@ start_hotspot() {
 
 recover_unconfirmed_release
 initialize_last_good
-try_home_wifi && update_repo
-start_hotspot
+if try_home_wifi; then
+  update_repo
+else
+  write_status "offline" "Internet unavailable; kept installed code"
+fi
+start_legacy_hotspot
 log "boot update finished"
 exit 0

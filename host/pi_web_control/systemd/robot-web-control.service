@@ -1,11 +1,12 @@
 [Unit]
 Description=4WD robot web control
-After=robot-boot-update.service
-Wants=robot-boot-update.service
+After=robot-boot-update.service robot-hotspot.service
+Wants=robot-boot-update.service robot-hotspot.service
 
 [Service]
 Type=simple
 User=pi
+SupplementaryGroups=video dialout
 WorkingDirectory=/home/pi/4wd-car/host/pi_web_control
 Environment=PYTHONUNBUFFERED=1
 Environment=ROBOT_REPO_DIR=/home/pi/4wd-car

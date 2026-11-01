@@ -1,0 +1,6 @@
+# Optional: install on the Raspberry Pi for the RealSense RGB preview.
+-r requirements.txt
+numpy>=1.24
+opencv-python-headless>=4.8,<5
+# Linux uses the D435 RGB V4L2 interface without the RealSense SDK.
+# Other platforms: install pyrealsense2 separately for the SDK backend.

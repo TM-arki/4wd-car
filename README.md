@@ -103,6 +103,7 @@ The Raspberry Pi can connect to the Pico automatically, host a Wi-Fi hotspot and
 The web UI includes:
 
 - joystick drive control;
+- RealSense D435 RGB preview with shared MJPEG capture;
 - left/right tank test;
 - individual motor tests;
 - emergency STOP;
@@ -110,9 +111,11 @@ The web UI includes:
 - Pico and Pi software versions;
 - USB reconnect state;
 - update/rollback status;
+- independent hotspot startup even when the boot update fails;
 - raw command/log view.
 
 See [docs/raspberry-pi-web-control.md](docs/raspberry-pi-web-control.md).
+Connection details for the existing Pi: [docs/pi-connection.md](docs/pi-connection.md).
 
 ## Reliability upgrade
 

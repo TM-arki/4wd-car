@@ -42,7 +42,7 @@
     .drive-panel { display:grid; gap:12px; }
     .joystick-wrap { display:grid; justify-items:center; gap:10px; }
     .joystick-zone {
-      position:relative; width:min(72vw,360px); aspect-ratio:1; border-radius:50%;
+      position:relative; width:min(60vw,260px); aspect-ratio:1; border-radius:50%;
       border:1px solid var(--border);
       background:radial-gradient(circle at center,#26313b 0 18%,#1a222a 19% 62%,#111820 63% 100%);
       touch-action:none; user-select:none; -webkit-user-select:none;
@@ -74,21 +74,55 @@
     .raw { display:grid; grid-template-columns:1fr auto; gap:8px; }
     pre { grid-column:1/-1; height:150px; overflow:auto; margin:0; padding:10px; border-radius:6px; background:#0a0d11; white-space:pre-wrap; }
     .hint { color:var(--muted); font-size:12px; margin-top:6px; }
-    @media (max-width:760px) {
-      main { padding:10px; padding-bottom:calc(12px + env(safe-area-inset-bottom)); }
-      h1 { font-size:22px; }
+    .camera-controls { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+    #cameraPreview { display:block; width:100%; max-width:640px; height:auto; margin:12px auto 0; border-radius:6px; }
+    #cameraPreview[hidden] { display:none; }
+    @media (max-width:760px), (max-width:950px) and (max-height:500px) and (orientation:landscape) {
+      main { display:flex; flex-direction:column; padding:8px; padding-bottom:calc(224px + env(safe-area-inset-bottom)); }
+      main > section { order:3; }
+      main > .topbar { order:0; }
+      main > .camera-panel { order:1; }
+      main > .grid { order:2; }
+      h1 { font-size:18px; }
+      #connectionText { font-size:12px; }
       .topbar { position:sticky; top:0; z-index:5; display:grid; grid-template-columns:1fr auto; background:rgba(16,19,24,.94); padding:8px 0 10px; margin-bottom:8px; backdrop-filter:blur(8px); }
-      .top-stop { min-width:104px; min-height:54px; }
+      .top-stop { min-width:84px; min-height:46px; }
+      .camera-panel { padding:10px; }
+      .camera-panel h2 { font-size:14px; margin:0; }
+      .camera-heading { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
+      .camera-controls { gap:8px; font-size:12px; }
+      .camera-controls button { min-height:40px; padding:0 10px; }
+      #cameraStatus { overflow-wrap:anywhere; max-width:170px; }
+      #cameraPreview { margin-top:8px; background:var(--track); aspect-ratio:4/3; object-fit:contain; }
+      .camera-panel > .hint { display:none; }
       .grid,.connection { grid-template-columns:1fr; }
+      .drive-panel {
+        position:fixed; z-index:10; bottom:0; left:0; right:0;
+        display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto auto auto;
+        column-gap:16px; row-gap:6px; align-items:center;
+        padding:10px max(12px,env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
+        margin:0; border-radius:14px 14px 0 0; box-shadow:0 -6px 24px #0006;
+      }
+      .drive-panel > .field { grid-column:1; grid-row:1; margin:0; gap:2px; font-size:12px; }
+      .drive-panel input[type=range] { min-height:28px; margin:0; }
+      .joystick-wrap { display:contents; }
+      .joystick-zone { grid-column:2; grid-row:1/4; width:clamp(132px,39vw,164px); }
+      .joystick-stick { width:40%; }
+      .pad-stop { grid-column:1; grid-row:3; width:100%; min-height:48px; font-size:18px; }
+      .quick-status { grid-column:1; grid-row:2; grid-template-columns:repeat(2,1fr); gap:3px 8px; font-size:10px; }
+      .quick-status strong { display:inline; font-size:12px; margin-left:5px; }
       .diagnostics { grid-template-columns:repeat(2,1fr); }
       .motors { grid-template-columns:repeat(2,1fr); }
-      .joystick-zone { width:min(86vw,350px); }
-      .pad-stop { width:min(86vw,350px); min-height:58px; }
-      .quick-status { grid-template-columns:repeat(2,1fr); }
       .meter-row,.meter-header { grid-template-columns:1fr 1.3fr 70px; }
       .meter-row span:last-child,.meter-header span:last-child { display:none; }
       .raw { grid-template-columns:1fr; }
       pre { height:120px; }
+    }
+    @media (max-width:950px) and (max-height:500px) and (orientation:landscape) {
+      main { padding-right:310px; padding-bottom:12px; }
+      .drive-panel { left:auto; width:300px; border-radius:14px 0 0 0; }
+      .joystick-zone { width:132px; }
+      #cameraPreview { max-height:calc(100svh - 144px); }
     }
   </style>
 </head>
@@ -119,6 +153,18 @@
     <button id="refreshPorts">Refresh</button>
     <button id="connect">Connect</button>
     <button id="disconnect">Disconnect</button>
+  </section>
+
+  <section class="panel camera-panel">
+    <div class="camera-heading">
+    <h2>RealSense D435 · RGB camera</h2>
+    <div class="camera-controls">
+      <button id="cameraToggle">Start camera</button>
+      <span id="cameraStatus" role="status">Paused</span>
+    </div>
+    </div>
+    <img id="cameraPreview" alt="Live RGB view from the robot camera" hidden>
+    <p class="hint">640 × 480 · 15 fps · MJPEG preview</p>
   </section>
 
   <section class="grid">
@@ -184,11 +230,40 @@
   </section>
 </main>
 
+<script src="{{ url_for('static', filename='drive.js') }}"></script>
 <script>
   const el = (id) => document.getElementById(id);
   const joystick = el('joystick');
   const joystickStick = el('joystickStick');
-  const deadzone = 0.08;
+
+  let cameraEnabled = false;
+  function setCameraEnabled(enabled) {
+    cameraEnabled = enabled;
+    el('cameraToggle').textContent = enabled ? 'Pause camera' : 'Start camera';
+    el('cameraPreview').hidden = !enabled;
+    el('cameraStatus').textContent = enabled ? 'Connecting…' : 'Paused';
+    if (enabled) el('cameraPreview').src = `/camera/stream.mjpg?t=${Date.now()}`;
+    else el('cameraPreview').removeAttribute('src');
+  }
+  el('cameraToggle').addEventListener('click', () => setCameraEnabled(!cameraEnabled));
+  el('cameraPreview').addEventListener('error', () => {
+    if (cameraEnabled) el('cameraStatus').textContent = 'Stream interrupted. Pause and start to retry.';
+  });
+  setInterval(async () => {
+    if (!cameraEnabled) return;
+    try {
+      const response = await fetch('/api/camera/status');
+      if (!response.ok) throw new Error('Camera status unavailable');
+      const state = await response.json();
+      if (!cameraEnabled) return;
+      el('cameraStatus').textContent = state.streaming ? 'Live' : (state.lastError || 'Connecting…');
+    } catch (_) {
+      if (cameraEnabled) el('cameraStatus').textContent = 'Camera status unavailable';
+    }
+  }, 2000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) setCameraEnabled(false);
+  });
 
   let activePointerId = null;
   let driveActive = false;
@@ -293,13 +368,6 @@
     el('log').scrollTop = el('log').scrollHeight;
   }
 
-  function normalizeTank(throttle, turn) {
-    let left = throttle + turn;
-    let right = throttle - turn;
-    const scale = Math.max(1, Math.abs(left), Math.abs(right));
-    return {left:left / scale, right:right / scale, throttle, turn};
-  }
-
   function updateDriveReadout(payload) {
     const limit = Number(el('speedLimit').value);
     const throttle = payload ? payload.throttle : 0;
@@ -356,7 +424,7 @@
   function joystickPayloadFromEvent(event) {
     const rect = joystick.getBoundingClientRect();
     const radius = rect.width / 2;
-    const max = radius * 0.72;
+    const max = radius * 0.60;
     let dx = event.clientX - (rect.left + radius);
     let dy = event.clientY - (rect.top + radius);
     const distance = Math.hypot(dx, dy);
@@ -366,8 +434,8 @@
     }
     const x = dx / max;
     const y = dy / max;
-    const turn = Math.abs(x) < deadzone ? 0 : x;
-    const throttle = Math.abs(y) < deadzone ? 0 : -y;
+    const turn = joystickAxis(x);
+    const throttle = joystickAxis(-y);
     setStick(dx, dy);
     return normalizeTank(throttle, turn);
   }
@@ -462,10 +530,15 @@
     if (event.key === 'Enter') el('sendRaw').click();
   });
 
-  window.addEventListener('pagehide', postStopBestEffort);
-  window.addEventListener('beforeunload', postStopBestEffort);
+  function suspendDrive() {
+    clearDriveLocal();
+    postStopBestEffort();
+  }
+  window.addEventListener('pagehide', suspendDrive);
+  window.addEventListener('beforeunload', suspendDrive);
+  window.addEventListener('blur', suspendDrive);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') postStopBestEffort();
+    if (document.visibilityState === 'hidden') suspendDrive();
   });
 
   async function pollState() {

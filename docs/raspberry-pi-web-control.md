@@ -30,7 +30,7 @@ Etter at branchen er merget til `main`, bruk `main` på Pi.
 
 ```bash
 sudo apt update
-sudo apt install -y git python3-venv python3-pip network-manager
+sudo apt install -y git curl dnsmasq-base python3-venv python3-pip network-manager
 cd ~/4wd-car/host/pi_web_control
 python3 -m venv .venv
 . .venv/bin/activate
@@ -80,10 +80,11 @@ Hvis dette virker, vil Pi prøve `HomeWiFi` ved hver boot, hente siste kode, og 
 ## 4. Sett opp robotens Wi-Fi-hotspot
 
 ```bash
-sudo nmcli device wifi hotspot ifname wlan0 ssid RobotCar password robot1234
+sudo nmcli device wifi hotspot ifname wlan0 con-name Hotspot ssid RobotCar password robot1234
 sudo nmcli connection modify Hotspot ipv4.addresses 10.42.0.1/24
 sudo nmcli connection modify Hotspot ipv4.method shared
 sudo nmcli connection modify Hotspot connection.autoconnect no
+sudo nmcli connection modify Hotspot 802-11-wireless.band bg 802-11-wireless.powersave 2 ipv6.method disabled
 sudo nmcli connection up Hotspot
 ```
 
@@ -108,19 +109,39 @@ Bytt hotspot-passord før kjøring ute blant folk.
 cd ~/4wd-car/host/pi_web_control
 sudo cp systemd/robot-boot-update.service /etc/systemd/system/
 sudo cp systemd/robot-web-control.service /etc/systemd/system/
+sudo cp systemd/robot-hotspot.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable robot-boot-update.service
 sudo systemctl enable robot-web-control.service
+sudo systemctl enable robot-hotspot.service
 sudo systemctl start robot-web-control.service
 ```
 
-`robot-web-control.service` venter på `robot-boot-update.service`. Ved boot skjer dette:
+`robot-web-control.service` venter på oppdatering og hotspot. Ved boot skjer dette:
 
-1. Pi prøver å koble til `HomeWiFi`.
+1. Et privilegert forsteg prøver `HomeWiFi` (maks. 12 sekunder for tilkoblingen), med mindre Pi allerede har internett.
 2. Hvis den får nett, kjører den `git fetch` og `git reset --hard` til valgt branch.
 3. Den oppdaterer Python-avhengigheter fra `requirements.txt`.
-4. Den starter `Hotspot`.
+4. `robot-hotspot.service` starter `Hotspot` med nettverksrettigheter, også hvis oppdateringsjobben feiler eller går over tidsgrensen på 90 sekunder. To tilkoblingsforsøk får maks. 15 sekunder hver; feil vises i journalen.
 5. Webserveren starter.
+
+Git og Python-oppdatering kjøres fortsatt som `pi`. Hotspot-tjenesten beholder
+profilens SSID og passord, bruker 2,4 GHz, slår av Wi-Fi-strømsparing og setter
+opp DHCP på `10.42.0.1/24`. En manglende `Hotspot`-profil må opprettes i steg 4.
+Nettverksoppsettet følger [NetworkManagers profilinnstillinger](https://networkmanager.pages.freedesktop.org/NetworkManager/NetworkManager/nm-settings-nmcli.html).
+Tjenestene bruker `Wants=` og `After=` slik at en mislykket oppdatering ikke
+blokkerer hotspot eller webapp; se [systemd-avhengigheter](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html).
+
+Ved oppgradering av en eksisterende Pi må **alle tre service-filene kopieres på
+nytt** og `systemctl daemon-reload` kjøres. Git-oppdateringen erstatter ikke
+allerede installerte filer i `/etc/systemd/system`. Etter installasjon: start
+Pien på nytt, eller kjør `sudo systemctl restart robot-hotspot.service` og
+`sudo systemctl restart robot-web-control.service`. Hotspot-start bryter en
+eventuell SSH-forbindelse over hjemmenett på samme Wi-Fi-adapter.
+
+Før de nye tjenestefilene er installert, beholder oppdateringsskriptet den
+gamle hotspot-starten og forsøket på hjemmenett. En ren Git-oppdatering fjerner
+dermed ikke hotspot-starten, men rettighetsrettingen krever de nye tjenestene.
 
 Standard branch i service-filen er `main`. Hvis du tester PR-branchen før merge, endre dette i `/etc/systemd/system/robot-boot-update.service`:
 
@@ -149,11 +170,55 @@ journalctl -u robot-web-control.service -n 80 --no-pager
 1. Løft bilen slik at hjulene kan spinne fritt første gang.
 2. Slå på motorstrøm, men hold fysisk nødstopp tilgjengelig.
 3. Start Raspberry Pi.
-4. Vent 60-90 sekunder hvis Pi skal rekke å sjekke GitHub først.
+4. Vent opptil ca. 135 sekunder hvis både oppdatering og hotspot bruker hele tidsgrensen.
 5. Koble telefon/PC til `RobotCar`.
 6. Åpne `http://10.42.0.1:8080`.
 7. Trykk `STOP` først.
 8. Test ett hjul av gangen med lav hastighetsgrense.
+
+## RealSense D435: RGB livestream
+
+Webgrensesnittet har et kamerafelt med **Start camera / Pause camera**.
+Det viser RGB som MJPEG i 640 × 480 ved 15 fps, uten lyd eller dybdedata.
+Alle nettlesere deler én kameratilkobling. Kameraet frigjøres etter at siste
+visning er lukket, og settes på pause når nettleserfanen skjules.
+Ved USB-feil prøver serveren igjen automatisk; feilen vises i kamerafeltet.
+Kameraet er valgfritt: manglende kamera/SDK hindrer ikke webappen i å starte.
+
+Installer i samme Python-miljø som webtjenesten bruker:
+
+```bash
+cd ~/4wd-car/host/pi_web_control
+.venv/bin/python -m pip install -r requirements-camera.txt
+sudo systemctl restart robot-web-control.service
+```
+
+Åpne webgrensesnittet og trykk **Start camera**. Streamen finnes også direkte på
+`/camera/stream.mjpg`, og status på `/api/camera/status`.
+Koble D435 til en USB 3-port med en kabel som støtter USB 3, og bruk stabil strøm.
+På Linux bruker appen RGB-inngangen via V4L2 og trenger ikke RealSense SDK.
+Den finner D435-ens RGB-interface automatisk, også dersom `/dev/video`-nummeret endres.
+Brukeren som kjører tjenesten må ha tilgang til videoutstyret (vanligvis gruppen `video`).
+`ROBOT_CAMERA_DEVICE` kan overstyre enhetsstien ved behov.
+På andre plattformer brukes SDK-backend med separat installasjon av `pyrealsense2`;
+se [RealSense SDK](https://github.com/realsenseai/librealsense).
+Lukk andre programmer som bruker kameraet før testen.
+
+Dette er en enkel forhåndsvisning. Forsinkelse og belastning må måles på den
+faktiske Pien før strømmen brukes som grunnlag for kjøring.
+
+## Joystick og svinger
+
+Joysticken bruker en kontinuerlig dødsone rundt null. Under vanlig kjøring
+bremses innerhjulene i svingen uten at de automatisk reverserer. Nær nøytral
+gass blandes styringen gradvis over til rotasjon på stedet. Høyre utslag betyr
+rotasjon mot høyre også ved rygging. Tank-testen gir fortsatt direkte kontroll
+over venstre og høyre side. Motorrekkefølge og retninger følger den bekreftede
+koblingen.
+
+Når fanen skjules eller vinduet mister fokus, nullstilles kjørehjerteslaget
+og STOP sendes. Pien stopper ved utløpt kommandoleie på 300 ms; Pico har i
+tillegg sin egen watchdog på 400 ms. STOP er serialisert med kjørekommandoene.
 
 ## Feilsøking
 
@@ -162,11 +227,15 @@ ls /dev/ttyACM*
 nmcli connection show
 nmcli device status
 sudo systemctl status robot-boot-update.service
+sudo systemctl status robot-hotspot.service
 sudo systemctl status robot-web-control.service
 journalctl -u robot-boot-update.service -n 100 --no-pager
+journalctl -u robot-hotspot.service -n 100 --no-pager
 journalctl -u robot-web-control.service -n 80 --no-pager
 ```
 
 Hvis Pico får en annen port enn `/dev/ttyACM0`, test manuelt med riktig port først. Etterpå kan service-filen oppdateres.
 
-Hvis Pi ikke finner hjemmenett innen ca. 45 sekunder, beholder den koden som allerede ligger lokalt og starter hotspot likevel.
+Hvis Pi ikke får internett, beholdes lokal kode og hotspot starter likevel.
+En enkelt Wi-Fi-adapter veksler mellom hjemmenett og hotspot; den holder ikke
+begge forbindelsene aktive samtidig.

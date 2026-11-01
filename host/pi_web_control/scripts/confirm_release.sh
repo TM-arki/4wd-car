@@ -26,7 +26,7 @@ pending=$(cat "$PENDING_FILE")
 start=$(date +%s)
 
 while [ "$(($(date +%s) - start))" -lt "$HEALTH_TIMEOUT_SECONDS" ]; do
-  if curl -fsS "$HEALTH_URL" 2>/dev/null | grep -q '"ok":true'; then
+  if curl --connect-timeout 1 --max-time 2 -fsS "$HEALTH_URL" 2>/dev/null | grep -Eq '"ok"[[:space:]]*:[[:space:]]*true'; then
     printf '%s\n' "$pending" > "$LAST_GOOD_FILE"
     rm -f "$PENDING_FILE"
     write_status "healthy" "${pending:0:8}"

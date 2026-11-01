@@ -9,8 +9,10 @@ from pathlib import Path
 from typing import Optional
 
 import serial
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, Response, jsonify, render_template, request
 from serial.tools import list_ports
+
+from camera import RealSenseCamera
 
 
 BAUD_RATE = 115200
@@ -358,7 +360,7 @@ class DriveWatchdog:
     def __init__(self, pico: PicoSerial, state: RobotState) -> None:
         self.pico = pico
         self.state = state
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.left = 0.0
         self.right = 0.0
         self.active = False
@@ -384,30 +386,29 @@ class DriveWatchdog:
             self.last_update = 0.0
 
     def stop(self) -> None:
-        self.cancel()
-        for _ in range(4):
-            self.pico.send("STOP")
+        # Serialize STOP with the sender so an already-copied DRIVE cannot be
+        # written after the stop command.
+        with self.lock:
+            self.cancel()
+            for _ in range(4):
+                self.pico.send("STOP")
+
+    def _tick(self) -> None:
+        with self.lock:
+            if not self.active:
+                return
+            if not self.state.connected:
+                self.cancel()
+                return
+            if time.monotonic() - self.last_update > DRIVE_LEASE_SECONDS:
+                self.stop()
+                return
+            self.pico.send(build_drive_command(self.left, self.right, self.state.speed_limit))
 
     def _loop(self) -> None:
         while True:
             time.sleep(DRIVE_SEND_SECONDS)
-            with self.lock:
-                left = self.left
-                right = self.right
-                active = self.active
-                stale = active and time.monotonic() - self.last_update > DRIVE_LEASE_SECONDS
-                stop_needed = stale and not self.stop_sent
-                if stale:
-                    self.active = False
-                    self.left = 0.0
-                    self.right = 0.0
-                    self.stop_sent = True
-            if stop_needed:
-                for _ in range(4):
-                    self.pico.send("STOP")
-                continue
-            if active and not stale:
-                self.pico.send(build_drive_command(left, right, self.state.speed_limit))
+            self._tick()
 
 
 def create_app(default_port: str, autoconnect: bool) -> Flask:
@@ -417,10 +418,12 @@ def create_app(default_port: str, autoconnect: bool) -> Flask:
     state = RobotState(port=default_port, preferred_port=default_port)
     pico = PicoSerial(state, autoconnect=autoconnect)
     drive = DriveWatchdog(pico, state)
+    camera = RealSenseCamera()
 
     app.config["robot_state"] = state
     app.config["pico_serial"] = pico
     app.config["drive_watchdog"] = drive
+    app.config["camera"] = camera
 
     if autoconnect:
         pico.connect(default_port)
@@ -448,6 +451,18 @@ def create_app(default_port: str, autoconnect: bool) -> Flask:
                 "commit": git_value(repo_dir, "rev-parse", "--short", "HEAD"),
                 "uptimeSeconds": round(time.monotonic() - started_monotonic, 1),
             }
+        )
+
+    @app.get("/api/camera/status")
+    def camera_status():
+        return jsonify(app.config["camera"].snapshot())
+
+    @app.get("/camera/stream.mjpg")
+    def camera_stream():
+        return Response(
+            app.config["camera"].frames(),
+            mimetype="multipart/x-mixed-replace; boundary=frame",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
 
     @app.get("/api/state")
