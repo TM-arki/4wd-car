@@ -87,9 +87,9 @@ def git_value(repo_dir: Path, *args: str) -> str:
         return "unknown"
 
 
-def read_update_status(repo_dir: Path) -> dict:
+def read_update_status(repo_dir: Path, name: str = "update-status.json") -> dict:
     state_dir = Path(os.environ.get("ROBOT_STATE_DIR", repo_dir / ".robot_state"))
-    status_file = state_dir / "update-status.json"
+    status_file = state_dir / name
     try:
         return json.loads(status_file.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -434,6 +434,7 @@ def create_app(default_port: str, autoconnect: bool) -> Flask:
             "branch": git_value(repo_dir, "rev-parse", "--abbrev-ref", "HEAD"),
             "uptimeSeconds": round(time.monotonic() - started_monotonic, 1),
             "update": read_update_status(repo_dir),
+            "services": read_update_status(repo_dir, "services-status.json"),
             "pulsesPerRevolution": SPEED_PULSES_PER_REVOLUTION,
         }
 

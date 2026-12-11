@@ -143,6 +143,7 @@
       <div class="diag">Last response<strong id="lastResponse">never</strong></div>
       <div class="diag">Reconnects<strong id="reconnectCount">0</strong></div>
       <div class="diag">Update status<strong id="updateStatus">unknown</strong></div>
+      <div class="diag">Systemd units<strong id="servicesStatus">unknown</strong></div>
       <div class="diag">Pi uptime<strong id="serviceUptime">0 s</strong></div>
     </div>
   </section>
@@ -362,6 +363,7 @@
     el('lastResponse').textContent = state.lastResponseAge == null ? 'never' : `${state.lastResponseAge} s ago`;
     el('reconnectCount').textContent = state.reconnectCount ?? 0;
     el('updateStatus').textContent = (system.update && system.update.state) || 'unknown';
+    el('servicesStatus').textContent = (system.services && system.services.state) || 'unknown';
     el('serviceUptime').textContent = `${Math.round(system.uptimeSeconds || 0)} s`;
 
     el('log').textContent = (state.log || []).slice(-40).join('\n');

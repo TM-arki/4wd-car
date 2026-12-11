@@ -76,9 +76,11 @@ Current first-version safety behavior:
 - Invalid commands do not move the robot.
 - `TEST` uses low power values and returns to stop.
 
+- Motion commands must be renewed within 400 ms; otherwise the Pico command
+  watchdog sets all PWM to zero and enables BRAKE (see `reliability-upgrade.md`).
+
 TODO:
 
-- Add a command timeout so motors stop if the host stops sending commands.
 - Add measured speed sanity checks.
 - Add emergency stop input pin if the hardware includes one.
 - Add current or voltage monitoring if available from the motor controllers.

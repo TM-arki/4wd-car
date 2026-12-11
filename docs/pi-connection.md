@@ -55,7 +55,8 @@ sharing/discovery, drive timeout and STOP ordering, steering and network-script
 failure paths. The Pi did not answer SSH at the last verified IP on this date,
 so this integration has not been deployed or hardware-validated.
 
-When deploying, install `requirements-camera.txt` in the service venv and copy
-all three service files, including `robot-hotspot.service`, into systemd.
-Run `sudo systemctl daemon-reload` and enable the hotspot service. See
+From 2026-12-11 the boot updater installs missing camera packages and syncs
+all three service files, including `robot-hotspot.service`, on its own
+(requires passwordless `sudo` for `pi`). One reboot with internet should
+therefore bring the Pi up to date. See
 [the setup and upgrade instructions](raspberry-pi-web-control.md).

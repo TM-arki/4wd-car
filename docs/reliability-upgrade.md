@@ -42,7 +42,7 @@ This branch adds the safety and recovery layer needed before the robot is driven
 7. **CI**
    - Python syntax checks and pytest coverage for mapping, RPM conversion, USB discovery, protocol parsing and `/health`.
    - Shell syntax checks for boot/recovery scripts.
-   - Full Raspberry Pi Pico firmware build against Pico SDK 2.1.1 and the ARM GCC toolchain.
+   - Full Raspberry Pi Pico firmware build against Pico SDK 2.1.1 and the ARM GCC toolchain, on a pinned `ubuntu-24.04` runner (SDK 2.1.1's `pioasm` does not compile with the newer host GCC on `ubuntu-26.04`).
 
 8. **RPM display**
    - The Pi converts the ZS-X11H speed-pulse totals to wheel RPM.

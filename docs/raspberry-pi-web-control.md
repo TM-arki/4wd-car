@@ -122,8 +122,10 @@ sudo systemctl start robot-web-control.service
 1. Et privilegert forsteg prøver `HomeWiFi` (maks. 12 sekunder for tilkoblingen), med mindre Pi allerede har internett.
 2. Hvis den får nett, kjører den `git fetch` og `git reset --hard` til valgt branch.
 3. Den oppdaterer Python-avhengigheter fra `requirements.txt`.
-4. `robot-hotspot.service` starter `Hotspot` med nettverksrettigheter, også hvis oppdateringsjobben feiler eller går over tidsgrensen på 90 sekunder. To tilkoblingsforsøk får maks. 15 sekunder hver; feil vises i journalen.
-5. Webserveren starter.
+4. Den synkroniserer service-filene til `/etc/systemd/system` med `scripts/install_services.sh` (se under).
+5. Hvis kamerapakkene mangler, prøver den `requirements-camera.txt` i maks. 30 sekunder. Feiler det, starter webappen uten kamera.
+6. `robot-hotspot.service` starter `Hotspot` med nettverksrettigheter, også hvis oppdateringsjobben feiler eller går over tidsgrensen på 90 sekunder. To tilkoblingsforsøk får maks. 15 sekunder hver; feil vises i journalen.
+7. Webserveren starter.
 
 Git og Python-oppdatering kjøres fortsatt som `pi`. Hotspot-tjenesten beholder
 profilens SSID og passord, bruker 2,4 GHz, slår av Wi-Fi-strømsparing og setter
@@ -132,12 +134,27 @@ Nettverksoppsettet følger [NetworkManagers profilinnstillinger](https://network
 Tjenestene bruker `Wants=` og `After=` slik at en mislykket oppdatering ikke
 blokkerer hotspot eller webapp; se [systemd-avhengigheter](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html).
 
-Ved oppgradering av en eksisterende Pi må **alle tre service-filene kopieres på
-nytt** og `systemctl daemon-reload` kjøres. Git-oppdateringen erstatter ikke
-allerede installerte filer i `/etc/systemd/system`. Etter installasjon: start
-Pien på nytt, eller kjør `sudo systemctl restart robot-hotspot.service` og
-`sudo systemctl restart robot-web-control.service`. Hotspot-start bryter en
-eventuell SSH-forbindelse over hjemmenett på samme Wi-Fi-adapter.
+### Automatisk synkronisering av service-filene
+
+Ved hver oppstart kopierer oppdateringen service-filene fra repoet til
+`/etc/systemd/system` når de er endret, kjører `daemon-reload` og aktiverer
+alle tre tjenestene. Det krever at `pi` har passordløs `sudo`, som er standard
+på Raspberry Pi OS (*antakelse for denne Pien; sjekk med `sudo -n true`*).
+En ny `robot-web-control.service` gjelder allerede samme oppstart; en ny
+`robot-boot-update.service` gjelder fra neste oppstart. Resultatet vises som
+**Systemd units** i webgrensesnittet (`updated`, `unchanged`,
+`manual-install-required` eller `failed: ...`) og lagres i
+`.robot_state/services-status.json`.
+
+Uten passordløs `sudo` må filene installeres manuelt én gang:
+
+```bash
+sudo bash ~/4wd-car/host/pi_web_control/scripts/install_services.sh
+sudo reboot
+```
+
+Hotspot-start bryter en eventuell SSH-forbindelse over hjemmenett på samme
+Wi-Fi-adapter.
 
 Før de nye tjenestefilene er installert, beholder oppdateringsskriptet den
 gamle hotspot-starten og forsøket på hjemmenett. En ren Git-oppdatering fjerner

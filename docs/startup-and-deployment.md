@@ -19,9 +19,10 @@ This page describes a simple workflow for developing on a PC and deploying to th
 4. Copy the generated `.uf2` file to the Pico mass storage drive.
 5. The Pico will reboot and expose a USB serial port.
 
+The UF2 file is `firmware/pico_motor_controller/build/pico_motor_controller.uf2`.
+
 TODO:
 
-- Add the exact UF2 filename after the first successful build.
 - Add screenshots or notes for the specific Pico USB-C board.
 
 ## Host Script Setup
@@ -57,13 +58,13 @@ Use this checklist before each powered test:
 - Motor controller signal ground and Pico ground are connected.
 - Motor direction is known or test power is very low.
 
-## Deployment Later
+## Raspberry Pi Deployment
 
-When a Raspberry Pi or NVIDIA board is added, it should run the Python host command code or a later service built on the same serial protocol.
+The Raspberry Pi runs the web control service, boot update, rollback and
+hotspot as systemd services. See [raspberry-pi-web-control.md](raspberry-pi-web-control.md)
+for setup and [reliability-upgrade.md](reliability-upgrade.md) for recovery.
 
 TODO:
 
-- Add a Linux service file for automatic startup.
-- Add joystick or remote-control input.
 - Add structured logging.
 - Add a configuration file for port name and motor limits.
