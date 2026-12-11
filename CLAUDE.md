@@ -1,0 +1,3 @@
+# Prosjektkontekst
+
+@README.md
