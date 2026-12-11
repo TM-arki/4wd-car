@@ -6,7 +6,9 @@ LOG_FILE=$(mktemp)
 TEST_STATE=$(mktemp -d)
 cleanup() {
   rm -f "$LOG_FILE" "$TEST_STATE/last-good-commit" "$TEST_STATE/pending-commit" "$TEST_STATE/update-status.json"
-  if [ -d "$TEST_STATE/repo/.git" ]; then rmdir "$TEST_STATE/repo/.git" "$TEST_STATE/repo"; fi
+  rm -f "$TEST_STATE/services-status.json" "$TEST_STATE/sudo.log"
+  rm -rf "$TEST_STATE/units" "$TEST_STATE/bin"
+  rm -rf "$TEST_STATE/repo"
   rmdir "$TEST_STATE"
 }
 trap cleanup EXIT
@@ -24,6 +26,14 @@ nmcli() {
 }
 curl() { return "${INTERNET_UNAVAILABLE:-0}"; }
 sleep() { :; }
+# Never let a test reach real root or the host's systemd: CI runners have
+# passwordless sudo. SUDO_OK=1 simulates a successful unit sync.
+id() { echo 1000; }
+sudo() {
+  printf 'sudo %s\n' "$*" >> "$TEST_STATE/sudo.log"
+  [ "${SUDO_OK:-0}" = 1 ] || return 1
+  case "$*" in *install_services.sh) echo updated ;; esac
+}
 
 run_hotspot() (
   UP_COUNT=0
@@ -66,7 +76,8 @@ echo 'PASS: unavailable home Wi-Fi does not fail boot'
 
 # Simulate a fetched candidate that fails its import smoke test. No real git
 # process is invoked, and the fixture is an empty temporary repository.
-mkdir -p "$TEST_STATE/repo/.git"
+mkdir -p "$TEST_STATE/repo/.git" "$TEST_STATE/repo/host/pi_web_control/scripts"
+: > "$TEST_STATE/repo/host/pi_web_control/scripts/install_services.sh"
 (
   UP_COUNT=0
   git() {
@@ -107,3 +118,48 @@ echo 'PASS: old installed service retains hotspot startup after a code-only upda
 test ! -s "$LOG_FILE"
 grep -q '"state":"offline"' "$TEST_STATE/update-status.json"
 echo 'PASS: new installed service leaves networking to its privileged units'
+
+grep -q '"state":"manual-install-required"' "$TEST_STATE/services-status.json"
+echo 'PASS: missing sudo is reported instead of failing boot'
+
+: > "$LOG_FILE"
+(
+  ROBOT_REPO_DIR="$TEST_STATE/repo"
+  ROBOT_STATE_DIR="$TEST_STATE"
+  ROBOT_NETWORK_TIMEOUT_SECONDS=0
+  INTERNET_UNAVAILABLE=1
+  SUDO_OK=1
+  UP_COUNT=0
+  source "$APP_DIR/scripts/boot_update.sh"
+)
+grep -q '^sudo -n bash .*/scripts/install_services.sh$' "$TEST_STATE/sudo.log"
+grep -q '"state":"updated"' "$TEST_STATE/services-status.json"
+if grep -q 'connection up Hotspot' "$LOG_FILE"; then echo 'FAIL: legacy hotspot ran after unit sync'; exit 1; fi
+echo 'PASS: synced units take over hotspot startup from the legacy path'
+
+# install_services.sh against a temporary unit directory and a stub systemctl.
+mkdir -p "$TEST_STATE/units" "$TEST_STATE/bin"
+cat > "$TEST_STATE/bin/systemctl" <<STUB
+#!/usr/bin/env bash
+echo "systemctl \$*" >> "$LOG_FILE"
+case "\$*" in
+  *is-enabled*) grep -qx "enabled \${@: -1}" "$TEST_STATE/units/.enabled" 2>/dev/null ;;
+  *is-active*) exit 3 ;;
+  enable*) echo "enabled \${@: -1}" >> "$TEST_STATE/units/.enabled" ;;
+esac
+STUB
+chmod +x "$TEST_STATE/bin/systemctl"
+run_install() { PATH="$TEST_STATE/bin:$PATH" ROBOT_SYSTEMD_DIR="$TEST_STATE/units" bash "$APP_DIR/scripts/install_services.sh"; }
+
+: > "$LOG_FILE"
+test "$(run_install)" = updated
+cmp -s "$APP_DIR/systemd/robot-hotspot.service" "$TEST_STATE/units/robot-hotspot.service"
+grep -q 'systemctl daemon-reload' "$LOG_FILE"
+grep -q 'systemctl start --no-block robot-hotspot.service' "$LOG_FILE"
+echo 'PASS: units are installed, enabled and the new hotspot is queued'
+
+: > "$LOG_FILE"
+test "$(run_install)" = unchanged
+if grep -qE 'daemon-reload|start ' "$LOG_FILE"; then echo 'FAIL: unchanged units were reloaded'; exit 1; fi
+rm -f "$TEST_STATE"/units/*.service "$TEST_STATE/units/.enabled"
+echo 'PASS: unchanged units are left alone'

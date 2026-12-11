@@ -14,6 +14,9 @@ STATE_DIR="${ROBOT_STATE_DIR:-$REPO_DIR/.robot_state}"
 LAST_GOOD_FILE="$STATE_DIR/last-good-commit"
 PENDING_FILE="$STATE_DIR/pending-commit"
 STATUS_FILE="$STATE_DIR/update-status.json"
+SERVICES_STATUS_FILE="$STATE_DIR/services-status.json"
+CAMERA_PIP_TIMEOUT_SECONDS="${ROBOT_CAMERA_PIP_TIMEOUT_SECONDS:-30}"
+SERVICES_SYNCED=0
 
 mkdir -p "$STATE_DIR"
 
@@ -195,8 +198,47 @@ update_repo() {
   fi
 }
 
+write_services_status() {
+  printf '{"state":"%s","time":"%s"}\n' \
+    "$(printf '%s' "$1" | tr '"' "'")" "$(date -Iseconds)" > "$SERVICES_STATUS_FILE"
+}
+
+# Keep /etc/systemd/system in step with the repository, so a pulled release
+# is complete without manual copying. Needs root or passwordless sudo.
+sync_services() {
+  local script="$APP_DIR/scripts/install_services.sh" result
+  [ -f "$script" ] || return 0
+  if [ "$(id -u)" = "0" ]; then
+    result=$(bash "$script" 2>&1 | tail -n 1)
+  elif command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+    result=$(sudo -n bash "$script" 2>&1 | tail -n 1)
+  else
+    log "no passwordless sudo; install systemd units manually (see docs)"
+    write_services_status "manual-install-required"
+    return 0
+  fi
+  log "systemd units: $result"
+  write_services_status "$result"
+  case "$result" in
+    updated|unchanged) SERVICES_SYNCED=1 ;;
+  esac
+}
+
+# The RGB preview is optional. Install its packages only when they are
+# missing, with a short bound so the hotspot and web app are not delayed long.
+ensure_camera_deps() {
+  [ -x "$VENV_PYTHON" ] && [ -f "$APP_DIR/requirements-camera.txt" ] || return 0
+  "$VENV_PYTHON" -c "import cv2, numpy" >/dev/null 2>&1 && return 0
+  log "installing optional camera packages (max ${CAMERA_PIP_TIMEOUT_SECONDS}s)"
+  timeout "$CAMERA_PIP_TIMEOUT_SECONDS" "$VENV_PYTHON" -m pip install --retries 0 --timeout 5 \
+    -r "$APP_DIR/requirements-camera.txt" >/dev/null 2>&1 || \
+    log "camera packages not installed; the web app starts without the camera"
+}
+
 start_legacy_hotspot() {
   [ "${ROBOT_NETWORK_PREPARED:-0}" != "1" ] || return 0
+  # Freshly synced units start the hotspot with network privileges instead.
+  [ "$SERVICES_SYNCED" != "1" ] || return 0
   command -v nmcli >/dev/null 2>&1 || return 0
   if connection_exists "$HOTSPOT"; then
     log "legacy service: starting hotspot '$HOTSPOT'"
@@ -209,11 +251,15 @@ start_legacy_hotspot() {
 
 recover_unconfirmed_release
 initialize_last_good
+ONLINE=0
 if try_home_wifi; then
+  ONLINE=1
   update_repo
 else
   write_status "offline" "Internet unavailable; kept installed code"
 fi
+sync_services
+[ "$ONLINE" != "1" ] || ensure_camera_deps
 start_legacy_hotspot
 log "boot update finished"
 exit 0

@@ -71,3 +71,12 @@ def test_state_endpoint_exposes_rpm_and_system_info():
     assert response.status_code == 200
     assert payload["rpm"] == [0.0, 0.0, 0.0, 0.0]
     assert payload["system"]["pulsesPerRevolution"] == 15.0
+
+
+def test_state_endpoint_exposes_service_sync_status(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROBOT_STATE_DIR", str(tmp_path))
+    (tmp_path / "services-status.json").write_text('{"state":"updated"}', encoding="utf-8")
+    client = app.create_app("auto", False).test_client()
+    system = client.get("/api/state").get_json()["system"]
+    assert system["services"]["state"] == "updated"
+    assert system["update"]["state"] == "unknown"

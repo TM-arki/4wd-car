@@ -43,10 +43,13 @@ jobs:
           bash -n host/pi_web_control/scripts/confirm_release.sh
           bash -n host/pi_web_control/scripts/connect_home_wifi.sh
           bash -n host/pi_web_control/scripts/start_hotspot.sh
+          bash -n host/pi_web_control/scripts/install_services.sh
           bash host/pi_web_control/tests/test_network.sh
 
   firmware-build:
-    runs-on: ubuntu-latest
+    # Pico SDK 2.1.1's pioasm does not build with the host GCC on ubuntu-26.04
+    # (now ubuntu-latest): missing <cstdint>. Pin the image until the SDK is bumped.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 

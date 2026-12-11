@@ -128,6 +128,7 @@ The reliability layer adds:
 - last-known-good software rollback;
 - diagnostics/version information;
 - automated host and firmware CI;
+- automatic sync of the Pi systemd units and optional camera packages at boot;
 - RPM conversion using the robot's previously tested 15 pulses/revolution calibration.
 
 See [docs/reliability-upgrade.md](docs/reliability-upgrade.md).
@@ -168,4 +169,5 @@ Replace `COM5` with the Pico serial port shown on the PC.
 - Verify the current Pico GPIO mapping against the physical harness.
 - Confirm RPM calibration against an independent wheel-speed measurement.
 - Verify watchdog stop by deliberately disconnecting USB during a low-speed elevated-wheel test.
-- Verify automatic rollback with a deliberately unhealthy test release before promoting the reliability branch to `main`.
+- Verify automatic rollback with a deliberately unhealthy test release.
+- Boot the Pi with internet and confirm the 2026-11-01 integration (camera, `robot-hotspot.service`, steering) comes up without manual steps; check **Systemd units** in the UI.
